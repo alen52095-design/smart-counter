@@ -3,12 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <link rel="manifest" href="manifest.json">
+  <link rel="manifest" href="./manifest.json">
+  <meta name="theme-color" content="#121212">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="AI 計數器">
   <link rel="apple-touch-icon" href="icon.png">
-  <title>AI 智慧圈選計數器 Pro V2.0</title>
+  <title>AI 智慧圈選計數器 Pro V2.1</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { background: #121212; color: #f5f5f5; display: flex; flex-direction: column; min-height: 100vh; padding: 8px; }
@@ -50,10 +51,12 @@
     select {width:100%; background:#292929; color:white; border:1px solid #555; border-radius:6px; padding:6px; font-size:16px;}
     .canvas-container {flex:none; min-height:220px; overflow:visible;} canvas {max-width:100%;} #magCanvas {width:104px;height:104px;max-width:none;} #magnifier {transform:none;}
     .status-text {overflow-wrap:anywhere;} .action-row {flex-wrap:wrap;} .hint {font-size:.75rem;color:#aaa;line-height:1.5;padding:4px;}
+    [hidden]{display:none!important;} .appbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:6px;} .appbar button{flex:1;background:#334155;color:#fff;} #appState{width:100%;font-size:.75rem;color:#cbd5e1;line-height:1.5;}
   </style>
 </head>
 <body>
-  <h1>🎯 AI 智慧圈選計數器 Pro V2.0</h1>
+  <h1>🎯 AI 智慧圈選計數器 Pro V2.1</h1>
+  <div class="appbar"><button id="installApp">安裝手機 APP</button><button id="updateApp">檢查新版</button><span id="appState" role="status">正在檢查 APP 狀態…</span></div>
   <div class="control-panel">
     <div class="row">
       <input type="password" id="apiKey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="輸入 Gemini API Key">
@@ -127,7 +130,21 @@ $('cancelBtn').onclick=()=>active?.abort();$('checkKey').onclick=()=>run(async(k
 function normalize(raw,w,h){if(!Array.isArray(raw))throw Error('AI 回傳缺少 boxes 陣列');const out=[];for(const b of raw){if(!Array.isArray(b)||b.length!==4||!b.every(v=>typeof v==='number'&&Number.isFinite(v)))throw Error('AI 回傳不合法座標');let [y1,x1,y2,x2]=b.map(v=>clamp(v,0,1000));if(x2<=x1||y2<=y1)throw Error('AI 回傳反向或空白座標');const box={x:x1*w/1000,y:y1*h/1000,w:(x2-x1)*w/1000,h:(y2-y1)*h/1000};if(!out.some(a=>{const iw=Math.max(0,Math.min(a.x+a.w,box.x+box.w)-Math.max(a.x,box.x)),ih=Math.max(0,Math.min(a.y+a.h,box.y+box.h)-Math.max(a.y,box.y)),i=iw*ih;return i/(a.w*a.h+box.w*box.h-i)>=.85;}))out.push(box);}return out;}
 analyze.onclick=()=>run(async(k,s)=>{if(!selection||!base)throw Error('請先框選樣本');const source=base,id=loadId, sample=$('samplePreview').src.split(',')[1];if(checkedKey!==k){say('檢查可用模型…');await discover(k,s);}say('AI 正在辨識物件…');const d=await request('models/'+encodeURIComponent(model.value)+':generateContent',k,s,{contents:[{parts:[{text:'你是物件計數助手。第一張圖是完整主圖，第二張圖是從主圖擷取的單一目標樣本。找出主圖中同類型及形狀的所有可見物件，每個物件只列一框，包含樣本本身，忽略背景、陰影和格線。只回傳 JSON 物件 {"boxes":[[ymin,xmin,ymax,xmax]]}；座標以主圖為基準正規化至 0–1000；沒有物件時回傳 {"boxes":[]}。不可猜測不可見物件。'},{inlineData:{mimeType:'image/jpeg',data:source.toDataURL('image/jpeg',.9).split(',')[1]}},{inlineData:{mimeType:'image/jpeg',data:sample}}]}],generationConfig:{responseMimeType:'application/json'}});if(s.aborted||id!==loadId)return;const c=d.candidates?.[0];if(!c||c.finishReason&&c.finishReason!=='STOP')throw Error('AI 未完成回覆：'+(c?.finishReason||d.promptFeedback?.blockReason||'沒有候選結果'));const text=c.content?.parts?.filter(p=>!p.thought&&typeof p.text==='string').map(p=>p.text).join('');if(!text)throw Error('AI 沒有回傳可解析的文字');let parsed;try{parsed=JSON.parse(text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));}catch(_){throw Error('AI 回傳格式不正確，請手動重試');}const next=normalize(parsed.boxes,source.width,source.height);snapshot();boxes=next;completed=true;setMode('adjust');render();say('AI 辨識完成：'+boxes.length+' 個。請人工核對或微調。');});
 $('saveImgBtn').onclick=()=>{if(!base)return;const c=document.createElement('canvas');c.width=base.width;c.height=base.height;render(c,false);c.toBlob(blob=>{if(!blob){say('圖片產生失敗');return;}const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download='count_result_'+boxes.length+'_'+Date.now()+'.jpg';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);say('已送出下載請求，請在手機下載項目查看。');},'image/jpeg',.93);};
-if('serviceWorker' in navigator&&location.protocol.startsWith('http')&&window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+const appState=$('appState'), installApp=$('installApp'), updateApp=$('updateApp');
+let installPrompt=null, registration=null, newer=false;
+const standalone=()=>window.matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+function appInfo(extra=''){appState.textContent=(standalone()?'APP 模式':'瀏覽器模式')+' · V2.1 · '+(navigator.onLine?'網路已連線':'離線（可手動計數）')+(extra?' · '+extra:'');installApp.hidden=standalone();}
+window.addEventListener('online',()=>appInfo());window.addEventListener('offline',()=>appInfo());
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installPrompt=e;appInfo('可安裝');});
+window.addEventListener('appinstalled',()=>{installPrompt=null;appInfo('已收到安裝完成通知');});
+installApp.onclick=async()=>{if(installPrompt){const p=installPrompt;installPrompt=null;try{await p.prompt();const result=await p.userChoice;appInfo(result.outcome==='accepted'?'已接受安裝':'未安裝');}catch(_){appInfo('請使用瀏覽器選單安裝');}}else if(/iPhone|iPad|iPod/i.test(navigator.userAgent)||(/Macintosh/.test(navigator.userAgent)&&navigator.maxTouchPoints>1)){appInfo('Safari：分享 → 加入主畫面 → 加入');}else{appInfo('Chrome：右上角 ⋮ → 安裝應用程式／加入主畫面');}};
+if('serviceWorker' in navigator&&window.isSecureContext&&location.protocol.startsWith('http')){
+ const alreadyControlled=!!navigator.serviceWorker.controller;
+ navigator.serviceWorker.addEventListener('controllerchange',()=>{if(alreadyControlled){newer=true;updateApp.textContent='開啟新版';appInfo('新版快取已就緒，請在完成計數後開啟新版');}else appInfo('離線功能已就緒');});
+ navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).then(r=>{registration=r;appInfo('離線快取已註冊');navigator.serviceWorker.ready.then(()=>{if(!newer)appInfo('離線功能已就緒');});}).catch(()=>appInfo('離線快取註冊失敗，仍可在線使用'));
+}else appInfo('需要 HTTPS 網站才能使用離線功能');
+updateApp.onclick=async()=>{if(active||loading){appInfo('請先完成或取消分析');return;}if(!navigator.onLine){appInfo('離線中，無法檢查新版');return;}if(!registration){appInfo('尚未啟用離線快取');return;}try{await registration.update();if(!newer&&(registration.installing||registration.waiting)){appInfo('新版正在準備，完成後會顯示開啟新版');return;}if(base&&!window.confirm('重新載入會清除本次照片及計數，確定繼續？'))return;location.reload();}catch(_){appInfo('無法檢查更新，請確認網路');}};
+appInfo();
 buttons();
   </script>
 </body></html>
