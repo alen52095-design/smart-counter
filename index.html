@@ -2,13 +2,13 @@
 <html lang="zh-TW">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <link rel="manifest" href="manifest.json">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="AI 計數器">
   <link rel="apple-touch-icon" href="icon.png">
-  <title>AI 智慧圈選計數器 Pro</title>
+  <title>AI 智慧圈選計數器 Pro V2.0</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
     body { background: #121212; color: #f5f5f5; display: flex; flex-direction: column; min-height: 100vh; padding: 8px; }
@@ -44,18 +44,26 @@
     .status-text { font-size: 0.75rem; color: #cbd5e1; margin-top: 2px; }
     .action-row { display: flex; gap: 6px; margin-top: 6px; }
     .btn-save { background: #9333ea; color: #fff; flex: 1; font-size: 0.8rem; padding: 7px; }
+    body {min-height:100dvh; padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right)) max(8px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left)); max-width: 900px; margin:auto;}
+    button, select, input {min-height:44px;} button:disabled {opacity:.5; cursor:not-allowed;}
+    .row {flex-wrap:wrap;} input[type=file], input[type=password] {min-width:0; width: 0; font-size:16px;} input[type=checkbox] {min-height:0;} label {font-size:.8rem; flex:1;}
+    select {width:100%; background:#292929; color:white; border:1px solid #555; border-radius:6px; padding:6px; font-size:16px;}
+    .canvas-container {flex:none; min-height:220px; overflow:visible;} canvas {max-width:100%;} #magCanvas {width:104px;height:104px;max-width:none;} #magnifier {transform:none;}
+    .status-text {overflow-wrap:anywhere;} .action-row {flex-wrap:wrap;} .hint {font-size:.75rem;color:#aaa;line-height:1.5;padding:4px;}
   </style>
 </head>
 <body>
-  <h1>🎯 AI 智慧圈選計數器 Pro</h1>
+  <h1>🎯 AI 智慧圈選計數器 Pro V2.0</h1>
   <div class="control-panel">
     <div class="row">
-      <input type="password" id="apiKey" placeholder="請輸入 Gemini API Key (自動記憶)">
+      <input type="password" id="apiKey" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="輸入 Gemini API Key">
     </div>
+    <div class="row"><label><input type="checkbox" id="rememberKey"> 記住金鑰（僅私人裝置）</label><button id="checkKey">檢查 API</button></div>
+    <div class="row"><select id="model" aria-label="AI 模型"><option value="gemini-3.8-flash">Gemini 3.8 Flash</option></select></div>
     <div class="row">
       <input type="file" id="imageInput" accept="image/*">
-      <button class="btn-clear" id="clearBtn">重框</button>
-      <button class="btn-mode active" id="modeBtn">框選/微調</button>
+      <input type="file" id="cameraInput" accept="image/*" capture="environment" hidden><button id="cameraBtn" class="btn-mode">拍照</button><button class="btn-clear" id="clearBtn">重框</button>
+      <button class="btn-mode active" id="modeBtn">框選模式</button>
     </div>
     <div class="row">
       <button class="btn-analyze" id="analyzeBtn" disabled>🔍 執行 AI 分類計數</button>
@@ -70,7 +78,7 @@
 
   <div class="result-panel">
     <div class="sample-box">
-      <img id="samplePreview" src="" alt="樣本" style="visibility:hidden;">
+      <img id="samplePreview" alt="樣本" style="visibility:hidden;">
       <span>目標樣本</span>
     </div>
     <div class="count-display">
@@ -82,351 +90,44 @@
     <button class="btn-mode" id="displayStyleBtn" style="flex:1;">顯示: 方框模式</button>
     <button class="btn-save" id="saveImgBtn" disabled>📥 下載結算圖檔</button>
   </div>
+  <div class="action-row"><button id="undoBtn" class="btn-mode" style="flex:1" disabled>復原上一步</button><button id="cancelBtn" class="btn-clear" hidden>取消分析</button></div>
+  <p class="hint">AI 分析需要網路，會把主圖及樣本傳送至 Google Gemini。手動計數不需金鑰。AI 結果可能漏計或重複，請人工確認。</p>
   <script>
-    const apiKeyInput = document.getElementById('apiKey');
-    const imageInput = document.getElementById('imageInput');
-    const canvas = document.getElementById('mainCanvas');
-    const ctx = canvas.getContext('2d');
-    const placeholder = document.getElementById('placeholder');
-    const samplePreview = document.getElementById('samplePreview');
-    const analyzeBtn = document.getElementById('analyzeBtn');
-    const clearBtn = document.getElementById('clearBtn');
-    const modeBtn = document.getElementById('modeBtn');
-    const displayStyleBtn = document.getElementById('displayStyleBtn');
-    const saveImgBtn = document.getElementById('saveImgBtn');
-    const totalCountEl = document.getElementById('totalCount');
-    const statusMsg = document.getElementById('statusMsg');
-    const magnifier = document.getElementById('magnifier');
-    const magCanvas = document.getElementById('magCanvas');
-    const magCtx = magCanvas.getContext('2d');
-
-    apiKeyInput.value = localStorage.getItem('gemini_pro_counter_key') || '';
-    apiKeyInput.addEventListener('change', () => {
-      localStorage.setItem('gemini_pro_counter_key', apiKeyInput.value.trim());
-    });
-
-    let baseImage = new Image();
-    let isDrawing = false;
-    let startX = 0, startY = 0;
-    let selectionBox = null;
-    let detectedBoxes = [];
-    let displayStyle = 'box';
-    let appMode = 'select';
-
-    modeBtn.addEventListener('click', () => {
-      if (!baseImage.src) return;
-      if (appMode === 'select') {
-        appMode = 'adjust';
-        modeBtn.textContent = '微調(點擊中)';
-        modeBtn.style.background = '#d97706';
-        statusMsg.textContent = '【微調模式】點擊物件中心新增，點現有框可刪除';
-      } else {
-        appMode = 'select';
-        modeBtn.textContent = '框選/微調';
-        modeBtn.style.background = '#0284c7';
-        statusMsg.textContent = '請用手指在圖上拖曳框選樣本';
-      }
-    });
-
-    displayStyleBtn.addEventListener('click', () => {
-      displayStyle = displayStyle === 'box' ? 'dot' : 'box';
-      displayStyleBtn.textContent = displayStyle === 'box' ? '顯示: 方框模式' : '顯示: 圓點模式';
-      redrawCanvas();
-    });
-
-    imageInput.addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      statusMsg.textContent = '⏳ 正在載入照片...';
-      
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        const img = new Image();
-        img.onload = () => {
-          try {
-            const MAX_DIM = 1000;
-            let width = img.width;
-            let height = img.height;
-            if (width > MAX_DIM || height > MAX_DIM) {
-              if (width > height) {
-                height = Math.round((height * MAX_DIM) / width);
-                width = MAX_DIM;
-              } else {
-                width = Math.round((width * MAX_DIM) / height);
-                height = MAX_DIM;
-              }
-            }
-            const tempCanvas = document.createElement('canvas');
-            tempCanvas.width = width;
-            tempCanvas.height = height;
-            tempCanvas.getContext('2d').drawImage(img, 0, 0, width, height);
-            
-            baseImage = new Image();
-            baseImage.onload = () => {
-              canvas.width = width;
-              canvas.height = height;
-              magCanvas.width = width;
-              magCanvas.height = height;
-              placeholder.style.display = 'none';
-              canvas.style.display = 'block';
-              resetAll();
-              statusMsg.textContent = '照片載入成功！請框選目標樣本';
-            };
-            baseImage.src = tempCanvas.toDataURL('image/jpeg', 0.85);
-          } catch (err) {
-            statusMsg.textContent = '❌ 處理圖片失敗：' + err.message;
-          }
-        };
-        img.src = event.target.result;
-      };
-      reader.readAsDataURL(file);
-    });
-
-    function resetAll() {
-      selectionBox = null;
-      detectedBoxes = [];
-      samplePreview.style.visibility = 'hidden';
-      analyzeBtn.disabled = true;
-      saveImgBtn.disabled = true;
-      totalCountEl.textContent = '0';
-      appMode = 'select';
-      modeBtn.textContent = '框選/微調';
-      modeBtn.style.background = '#0284c7';
-      redrawCanvas();
-    }
-    clearBtn.addEventListener('click', resetAll);
-
-    function getPointerPos(e) {
-      const rect = canvas.getBoundingClientRect();
-      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
-      return {
-        x: (clientX - rect.left) * scaleX,
-        y: (clientY - rect.top) * scaleY,
-        clientX: clientX,
-        clientY: clientY
-      };
-    }
-
-    function updateMagnifier(clientX, clientY, x, y) {
-      magnifier.style.display = 'block';
-      const containerRect = document.getElementById('canvasWrapper').getBoundingClientRect();
-      magnifier.style.left = (clientX - containerRect.left) + 'px';
-      magnifier.style.top = (clientY - containerRect.top) + 'px';
-
-      // 在放大鏡內部畫出局部放大圖
-      magCtx.clearRect(0, 0, magCanvas.width, magCanvas.height);
-      magCtx.drawImage(canvas, 0, 0);
-      
-      magCtx.save();
-      magCtx.beginPath();
-      // 依據游標位置放大 3 倍繪製
-      magCtx.translate(x, y);
-      magCtx.scale(3, 3);
-      magCtx.translate(-x, -y);
-      magCtx.drawImage(canvas, 0, 0);
-      magCtx.restore();
-    }
-
-    function startAction(e) {
-      if (!baseImage.src) return;
-      e.preventDefault();
-      const pos = getPointerPos(e);
-      updateMagnifier(pos.clientX, pos.clientY, pos.x, pos.y);
-
-      if (appMode === 'select') {
-        isDrawing = true;
-        detectedBoxes = [];
-        saveImgBtn.disabled = true;
-        startX = pos.x;
-        startY = pos.y;
-        selectionBox = { x: startX, y: startY, w: 0, h: 0 };
-      } else if (appMode === 'adjust') {
-        let clickedIndex = -1;
-        detectedBoxes.forEach((b, idx) => {
-          if (pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h) {
-            clickedIndex = idx;
-          }
-        });
-        if (clickedIndex !== -1) {
-          detectedBoxes.splice(clickedIndex, 1);
-        } else {
-          const size = 40;
-          detectedBoxes.push({ x: pos.x - size/2, y: pos.y - size/2, w: size, h: size });
-        }
-        updateCountAndRedraw();
-      }
-    }
-
-    function moveAction(e) {
-      if (!baseImage.src) return;
-      e.preventDefault();
-      const pos = getPointerPos(e);
-      updateMagnifier(pos.clientX, pos.clientY, pos.x, pos.y);
-
-      if (!isDrawing || appMode !== 'select') return;
-      selectionBox.w = pos.x - startX;
-      selectionBox.h = pos.y - startY;
-      redrawCanvas();
-    }
-
-    function endAction(e) {
-      magnifier.style.display = 'none';
-      if (!isDrawing || appMode !== 'select') return;
-      isDrawing = false;
-      if (selectionBox.w < 0) { selectionBox.x += selectionBox.w; selectionBox.w = Math.abs(selectionBox.w); }
-      if (selectionBox.h < 0) { selectionBox.y += selectionBox.h; selectionBox.h = Math.abs(selectionBox.h); }
-      if (selectionBox.w < 10 || selectionBox.h < 10) {
-        statusMsg.textContent = '框選範圍太小，請重新圈選';
-        return;
-      }
-      cropSampleImage();
-      analyzeBtn.disabled = false;
-      statusMsg.textContent = '樣本已鎖定！請點擊「執行 AI 分類計數」';
-    }
-
-    canvas.addEventListener('touchstart', startAction, { passive: false });
-    canvas.addEventListener('touchmove', moveAction, { passive: false });
-    canvas.addEventListener('touchend', endAction);
-    canvas.addEventListener('mousedown', startAction);
-    canvas.addEventListener('mousemove', moveAction);
-    canvas.addEventListener('mouseup', endAction);
-
-    function cropSampleImage() {
-      const offCanvas = document.createElement('canvas');
-      offCanvas.width = selectionBox.w;
-      offCanvas.height = selectionBox.h;
-      offCanvas.getContext('2d').drawImage(
-        baseImage,
-        selectionBox.x, selectionBox.y, selectionBox.w, selectionBox.h,
-        0, 0, selectionBox.w, selectionBox.h
-      );
-      samplePreview.src = offCanvas.toDataURL('image/jpeg', 0.9);
-      samplePreview.style.visibility = 'visible';
-    }
-
-    function updateCountAndRedraw() {
-      totalCountEl.textContent = detectedBoxes.length;
-      saveImgBtn.disabled = detectedBoxes.length === 0;
-      redrawCanvas();
-    }
-
-    function redrawCanvas() {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (baseImage.src) {
-        ctx.drawImage(baseImage, 0, 0, canvas.width, canvas.height);
-      }
-      if (selectionBox) {
-        ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 3;
-        ctx.strokeRect(selectionBox.x, selectionBox.y, selectionBox.w, selectionBox.h);
-      }
-      detectedBoxes.forEach((box, idx) => {
-        ctx.strokeStyle = '#22c55e';
-        ctx.lineWidth = 3;
-        if (displayStyle === 'box') {
-          ctx.strokeRect(box.x, box.y, box.w, box.h);
-          ctx.fillStyle = '#22c55e';
-          ctx.fillRect(box.x, box.y - 20, 26, 20);
-          ctx.fillStyle = '#000';
-          ctx.font = 'bold 12px sans-serif';
-          ctx.fillText(idx + 1, box.x + 4, box.y - 5);
-        } else {
-          const centerX = box.x + box.w / 2;
-          const centerY = box.y + box.h / 2;
-          ctx.fillStyle = '#22c55e';
-          ctx.beginPath();
-          ctx.arc(centerX, centerY, 12, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2;
-          ctx.stroke();
-          ctx.fillStyle = '#000';
-          ctx.font = 'bold 11px sans-serif';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(idx + 1, centerX, centerY);
-          ctx.textAlign = 'start';
-          ctx.textBaseline = 'alphabetic';
-        }
-      });
-    }
-
-    analyzeBtn.addEventListener('click', async () => {
-      const apiKey = apiKeyInput.value.trim();
-      if (!apiKey) { alert('請先輸入 Gemini API Key！'); return; }
-      analyzeBtn.disabled = true;
-      statusMsg.textContent = '⏳ AI 正在辨識分類與計算數量中...';
-
-      const cleanCanvas = document.createElement('canvas');
-      cleanCanvas.width = canvas.width;
-      cleanCanvas.height = canvas.height;
-      cleanCanvas.getContext('2d').drawImage(baseImage, 0, 0, canvas.width, canvas.height);
-      const fullImgBase64 = cleanCanvas.toDataURL('image/jpeg', 0.85).split(',')[1];
-      const sampleImgBase64 = samplePreview.src.split(',')[1];
-
-      const prompt = `
-        你是一個精準的物件計數與分類專家。
-        請嚴格分析第二張圖的「目標樣本」，忽略背景的格子線條、陰影或桌面雜物。
-        請在第一張主圖中找出所有與該樣本「形狀與種類相同」的物件座標，並過濾掉背景雜物。
-        請回傳純 JSON 格式，不要有任何 Markdown 標記，格式如下：
-        {
-          "boxes": [ [ymin, xmin, ymax, xmax] ]
-        }
-        座標請用 0 到 1000 正規化比例。
-      `;
-
-      try {
-        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${apiKey}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{
-              parts: [
-                { text: prompt },
-                { inline_data: { mime_type: 'image/jpeg', data: fullImgBase64 } },
-                { inline_data: { mime_type: 'image/jpeg', data: sampleImgBase64 } }
-              ]
-            }],
-            generationConfig: { temperature: 0.1, response_mime_type: "application/json" }
-          })
-        });
-
-        const data = await response.json();
-        if (data.error) throw new Error(data.error.message);
-
-        const result = JSON.parse(data.candidates[0].content.parts[0].text);
-        const aiBoxes = result.boxes || [];
-
-        detectedBoxes = aiBoxes.map(b => {
-          const [ymin, xmin, ymax, xmax] = b;
-          const x = (xmin / 1000) * canvas.width;
-          const y = (ymin / 1000) * canvas.height;
-          const w = Math.max(20, ((xmax - xmin) / 1000) * canvas.width);
-          const h = Math.max(20, ((ymax - xmin) / 1000) * canvas.width);
-          return { x, y, w, h };
-        });
-
-        updateCountAndRedraw();
-        statusMsg.textContent = `✅ AI 辨識完成！若有誤差可切換微調模式增減`;
-        saveImgBtn.disabled = false;
-      } catch (err) {
-        console.error(err);
-        statusMsg.textContent = `❌ 失敗：${err.message}`;
-      } finally {
-        analyzeBtn.disabled = false;
-      }
-    });
-
-    saveImgBtn.addEventListener('click', () => {
-      const link = document.createElement('a');
-      link.download = `count_result_${Date.now()}.jpg`;
-      link.href = canvas.toDataURL('image/jpeg', 0.9);
-      link.click();
-      statusMsg.textContent = '📥 結算圖檔已下載！';
-    });
+'use strict';
+const $=id=>document.getElementById(id), canvas=$('mainCanvas'), ctx=canvas.getContext('2d'), mag=$('magCanvas'), mc=mag.getContext('2d');
+const key=$('apiKey'), model=$('model'), remember=$('rememberKey'), analyze=$('analyzeBtn'), status=$('statusMsg');
+const API='https://generativelanguage.googleapis.com/v1beta/', STORE='gemini_pro_counter_key_v2';
+let base=null, selection=null, boxes=[], history=[], mode='select', style='box', pointer=null, start=null, draft=null, active=null, loadId=0, loading=false, completed=false, checkedKey='';
+const say=t=>status.textContent=t, clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+try { key.value=localStorage.getItem(STORE)||''; remember.checked=!!key.value; } catch (_) {}
+function storeKey(){try{if(remember.checked&&key.value.trim())localStorage.setItem(STORE,key.value.trim());else localStorage.removeItem(STORE);}catch(_){say('此瀏覽器無法保存金鑰，本次仍可使用。');}}
+remember.onchange=storeKey; key.onchange=()=>{checkedKey='';storeKey();};
+function buttons(){const busy=!!active||loading; analyze.disabled=busy||!base||!selection; $('saveImgBtn').disabled=busy||!base||(!completed&&!boxes.length); $('undoBtn').disabled=busy||!history.length; $('cancelBtn').hidden=!active; $('modeBtn').disabled=busy||!base; $('clearBtn').disabled=busy||!base; $('checkKey').disabled=busy; key.disabled=busy; model.disabled=busy; $('totalCount').textContent=boxes.length;}
+function setMode(m){mode=m;$('modeBtn').textContent=m==='select'?'框選模式':'微調模式';$('modeBtn').style.background=m==='select'?'#0284c7':'#d97706';}
+function render(target=canvas, showSelection=true){const c=target.getContext('2d');c.clearRect(0,0,target.width,target.height);if(!base)return;c.drawImage(base,0,0);const scale=Math.max(1,canvas.width/450);let sel=draft||selection;if(showSelection&&sel&&mode==='select'){c.strokeStyle='#ef4444';c.lineWidth=2*scale;c.strokeRect(sel.x,sel.y,sel.w,sel.h);}boxes.forEach((b,i)=>{const x=b.x+b.w/2,y=b.y+b.h/2;const fs=12*scale;c.font=`bold ${fs}px sans-serif`;c.textBaseline='middle';c.textAlign='center';c.lineWidth=2*scale;c.strokeStyle='#22c55e';c.fillStyle='#22c55e';const r=Math.max(9*scale,(c.measureText(String(i+1)).width+6*scale)/2);if(style==='box'){c.strokeRect(b.x,b.y,b.w,b.h);const lx=clamp(b.x+r,r,target.width-r),ly=clamp(b.y-r,r,target.height-r);c.fillRect(lx-r,ly-r,r*2,r*2);c.fillStyle='#111';c.fillText(i+1,lx,ly);}else{c.beginPath();c.arc(x,y,r,0,Math.PI*2);c.fill();c.strokeStyle='white';c.stroke();c.fillStyle='#111';c.fillText(i+1,x,y);}});}
+function snapshot(){history.push({boxes:boxes.map(b=>({...b})),completed});if(history.length>100)history.shift();}
+function reset(){selection=null;draft=null;pointer=null;start=null;boxes=[];history=[];completed=false;$('samplePreview').style.visibility='hidden';$('samplePreview').removeAttribute('src');$('magnifier').style.display='none';setMode('select');render();buttons();say('請拖曳手指框選單一目標，或切換微調模式手動計數。');}
+$('clearBtn').onclick=reset; $('modeBtn').onclick=()=>{setMode(mode==='select'?'adjust':'select');render();say(mode==='adjust'?'點擊空白位置新增；點擊現有標記刪除。':'拖曳框選新的樣本。');};
+$('displayStyleBtn').onclick=()=>{style=style==='box'?'dot':'box';$('displayStyleBtn').textContent=style==='box'?'顯示: 方框模式':'顯示: 圓點模式';render();};
+$('undoBtn').onclick=()=>{const h=history.pop();if(h){boxes=h.boxes;completed=h.completed;render();buttons();say('已復原上一步。');}};
+$('cameraBtn').onclick=()=>$('cameraInput').click();
+async function load(file){if(!file)return;const id=++loadId;if(active)active.abort();loading=true;buttons();say('正在載入照片…');let url;try{if(file.type&&!file.type.startsWith('image/'))throw Error('請選擇圖片檔案');url=URL.createObjectURL(file);const img=new Image();await new Promise((ok,no)=>{img.onload=ok;img.onerror=()=>no(Error('無法解碼圖片，請轉成 JPG 或 PNG（部分手機 HEIC 不支援）'));img.src=url;});if(id!==loadId)return;const ratio=Math.min(1,2048/Math.max(img.naturalWidth,img.naturalHeight));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(img.naturalWidth*ratio));c.height=Math.max(1,Math.round(img.naturalHeight*ratio));const x=c.getContext('2d');x.fillStyle='white';x.fillRect(0,0,c.width,c.height);x.drawImage(img,0,0,c.width,c.height);base=c;canvas.width=c.width;canvas.height=c.height;canvas.style.display='block';$('placeholder').style.display='none';reset();}catch(e){if(id===loadId)say('照片載入失敗：'+e.message);}finally{if(url)URL.revokeObjectURL(url);if(id===loadId){loading=false;buttons();}}}
+for(const id of ['imageInput','cameraInput'])$(id).onchange=e=>{const f=e.target.files[0];e.target.value='';load(f);};
+function pos(e){const r=canvas.getBoundingClientRect();return {x:clamp((e.clientX-r.left)*canvas.width/r.width,0,canvas.width),y:clamp((e.clientY-r.top)*canvas.height/r.height,0,canvas.height)};}
+function rect(a,b){return{x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x),h:Math.abs(a.y-b.y)};}
+function magnify(e,p){const m=$('magnifier'),r=$('canvasWrapper').getBoundingClientRect();m.style.display='block';m.style.left=clamp(e.clientX-r.left-55,0,Math.max(0,r.width-110))+'px';m.style.top=(e.clientY-r.top>125?e.clientY-r.top-125:e.clientY-r.top+20)+'px';mag.width=156;mag.height=156;const src=52*canvas.width/canvas.getBoundingClientRect().width;mc.fillStyle='#111';mc.fillRect(0,0,156,156);mc.drawImage(canvas,p.x-src/2,p.y-src/2,src,src,0,0,156,156);mc.strokeStyle='#4ade80';mc.beginPath();mc.moveTo(68,78);mc.lineTo(88,78);mc.moveTo(78,68);mc.lineTo(78,88);mc.stroke();}
+function down(e){if(!base||active||loading||pointer!==null||e.isPrimary===false||e.button!==0)return;e.preventDefault();pointer=e.pointerId;try{canvas.setPointerCapture(pointer);}catch(_){}start=pos(e);if(mode==='select'){draft=rect(start,start);render();magnify(e,start);}}
+function move(e){if(e.pointerId!==pointer||!start||mode!=='select')return;e.preventDefault();const p=pos(e);draft=rect(start,p);render();magnify(e,p);}
+function finish(e,cancel=false){if(e.pointerId!==pointer)return;const p=pos(e), a=start;pointer=null;start=null;draft=null;$('magnifier').style.display='none';if(!cancel&&a){if(mode==='select'){const b=rect(a,p);if(b.w>=5&&b.h>=5){selection=b;const c=document.createElement('canvas');c.width=Math.max(1,Math.round(b.w));c.height=Math.max(1,Math.round(b.h));c.getContext('2d').drawImage(base,b.x,b.y,b.w,b.h,0,0,c.width,c.height);$('samplePreview').src=c.toDataURL('image/jpeg',.92);$('samplePreview').style.visibility='visible';say('樣本已鎖定，可執行 AI 分類計數。');}else say('框選過小，請重新拖曳。');}else{const r=canvas.getBoundingClientRect(), tol=12*canvas.width/r.width;const hit=boxes.map((b,i)=>({i,d:Math.hypot(p.x-b.x-b.w/2,p.y-b.y-b.h/2),inside:p.x>=b.x&&p.x<=b.x+b.w&&p.y>=b.y&&p.y<=b.y+b.h})).filter(b=>b.d<=tol||(style==='box'&&b.inside)).sort((a,b)=>a.d-b.d)[0];snapshot();if(hit)boxes.splice(hit.i,1);else{const w=Math.min(canvas.width,selection?.w||2*tol),h=Math.min(canvas.height,selection?.h||2*tol);boxes.push({x:clamp(p.x-w/2,0,canvas.width-w),y:clamp(p.y-h/2,0,canvas.height-h),w,h});}completed=true;say('手動計數已更新。');}}render();buttons();}
+canvas.addEventListener('pointerdown',down);canvas.addEventListener('pointermove',move);canvas.addEventListener('pointerup',e=>finish(e));canvas.addEventListener('pointercancel',e=>finish(e,true));canvas.addEventListener('lostpointercapture',e=>finish(e,true));
+async function request(path,k,signal,body){const options={signal,headers:{'x-goog-api-key':k}};if(body){options.method='POST';options.headers['Content-Type']='application/json';options.body=JSON.stringify(body);}let r;try{r=await fetch(API+path,options);}catch(e){if(signal.aborted)throw e;throw Error('無法連線 Gemini，請檢查網路、瀏覽器或 WebView 是否允許跨來源連線。');}let data;try{data=await r.json();}catch(_){throw Error('伺服器未回傳 JSON（HTTP '+r.status+'）');}if(!r.ok||data.error){const code=data.error?.code||r.status;const hints={400:'請檢查金鑰或請求格式',401:'金鑰無效或未授權',403:'金鑰權限、地區或專案限制',404:'此模型不存在或帳號無法使用',429:'額度或頻率限制，請稍後手動重試',500:'Google 服務暫時出錯',503:'Google 服務暫時忙碌'};throw Object.assign(Error('HTTP '+code+'：'+(hints[code]||'API 請求失敗')+'；'+String(data.error?.message||'').split(k).join('[已隱藏]').slice(0,350)),{code});}return data;}
+async function discover(k,signal){let page='',all=[];for(let i=0;i<10;i++){const d=await request('models?pageSize=100'+(page?'&pageToken='+encodeURIComponent(page):''),k,signal);all.push(...(d.models||[]));page=d.nextPageToken;if(!page)break;}const names=all.filter(m=>m.supportedGenerationMethods?.includes('generateContent')&&/^models\/gemini-[\d.]+-(flash(?:-lite)?|pro)(?:-(?:preview|\d)[\w-]*)?$/.test(m.name)).map(m=>m.name.slice(7));if(!names.length)throw Error('此金鑰沒有列出可選的 Gemini Flash / Pro 模型。');const selected=model.value;names.sort((a,b)=>{const preferred=x=>x==='gemini-3.8-flash'?0:/flash/.test(x)&&!/(lite|preview)/.test(x)?1:/flash/.test(x)?2:3;return preferred(a)-preferred(b)||b.localeCompare(a,undefined,{numeric:true});});model.replaceChildren(...names.map(n=>new Option(n,n)));model.value=names.includes(selected)?selected:names[0];checkedKey=k;}
+async function run(task){if(active||loading)return;const k=key.value.trim();if(!k){say('請先輸入 Gemini API Key，或切換微調模式免金鑰計數。');return;}storeKey();const c=new AbortController();active=c;let timeout=false;const timer=setTimeout(()=>{timeout=true;c.abort();},90000);buttons();try{await task(k,c.signal);}catch(e){say(c.signal.aborted?(timeout?'連線逾時（90 秒），請手動重試。':'已取消。'):'失敗：'+e.message);}finally{clearTimeout(timer);if(active===c)active=null;buttons();}}
+$('cancelBtn').onclick=()=>active?.abort();$('checkKey').onclick=()=>run(async(k,s)=>{say('正在取得帳號可用模型…');await discover(k,s);say('金鑰可讀取模型清單。實際辨識仍需模型權限與額度。');});
+function normalize(raw,w,h){if(!Array.isArray(raw))throw Error('AI 回傳缺少 boxes 陣列');const out=[];for(const b of raw){if(!Array.isArray(b)||b.length!==4||!b.every(v=>typeof v==='number'&&Number.isFinite(v)))throw Error('AI 回傳不合法座標');let [y1,x1,y2,x2]=b.map(v=>clamp(v,0,1000));if(x2<=x1||y2<=y1)throw Error('AI 回傳反向或空白座標');const box={x:x1*w/1000,y:y1*h/1000,w:(x2-x1)*w/1000,h:(y2-y1)*h/1000};if(!out.some(a=>{const iw=Math.max(0,Math.min(a.x+a.w,box.x+box.w)-Math.max(a.x,box.x)),ih=Math.max(0,Math.min(a.y+a.h,box.y+box.h)-Math.max(a.y,box.y)),i=iw*ih;return i/(a.w*a.h+box.w*box.h-i)>=.85;}))out.push(box);}return out;}
+analyze.onclick=()=>run(async(k,s)=>{if(!selection||!base)throw Error('請先框選樣本');const source=base,id=loadId, sample=$('samplePreview').src.split(',')[1];if(checkedKey!==k){say('檢查可用模型…');await discover(k,s);}say('AI 正在辨識物件…');const d=await request('models/'+encodeURIComponent(model.value)+':generateContent',k,s,{contents:[{parts:[{text:'你是物件計數助手。第一張圖是完整主圖，第二張圖是從主圖擷取的單一目標樣本。找出主圖中同類型及形狀的所有可見物件，每個物件只列一框，包含樣本本身，忽略背景、陰影和格線。只回傳 JSON 物件 {"boxes":[[ymin,xmin,ymax,xmax]]}；座標以主圖為基準正規化至 0–1000；沒有物件時回傳 {"boxes":[]}。不可猜測不可見物件。'},{inlineData:{mimeType:'image/jpeg',data:source.toDataURL('image/jpeg',.9).split(',')[1]}},{inlineData:{mimeType:'image/jpeg',data:sample}}]}],generationConfig:{responseMimeType:'application/json'}});if(s.aborted||id!==loadId)return;const c=d.candidates?.[0];if(!c||c.finishReason&&c.finishReason!=='STOP')throw Error('AI 未完成回覆：'+(c?.finishReason||d.promptFeedback?.blockReason||'沒有候選結果'));const text=c.content?.parts?.filter(p=>!p.thought&&typeof p.text==='string').map(p=>p.text).join('');if(!text)throw Error('AI 沒有回傳可解析的文字');let parsed;try{parsed=JSON.parse(text.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,''));}catch(_){throw Error('AI 回傳格式不正確，請手動重試');}const next=normalize(parsed.boxes,source.width,source.height);snapshot();boxes=next;completed=true;setMode('adjust');render();say('AI 辨識完成：'+boxes.length+' 個。請人工核對或微調。');});
+$('saveImgBtn').onclick=()=>{if(!base)return;const c=document.createElement('canvas');c.width=base.width;c.height=base.height;render(c,false);c.toBlob(blob=>{if(!blob){say('圖片產生失敗');return;}const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download='count_result_'+boxes.length+'_'+Date.now()+'.jpg';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);say('已送出下載請求，請在手機下載項目查看。');},'image/jpeg',.93);};
+if('serviceWorker' in navigator&&location.protocol.startsWith('http')&&window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>{});
+buttons();
   </script>
-</body>
-</html>
+</body></html>
