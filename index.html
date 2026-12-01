@@ -46,8 +46,8 @@
     </div>
     <div class="row">
       <label class="file-btn">
-        📷 拍照 / 選照片
-        <input type="file" id="imageInput" accept="image/*" capture="environment">
+        📁 選擇照片 / 拍照
+        <input type="file" id="imageInput" accept="image/*">
       </label>
       <button class="btn-clear" id="clearBtn">重框</button>
       <button class="btn-mode active" id="modeBtn">模式: 框選/微調</button>
@@ -57,7 +57,7 @@
     </div>
   </div>
   <div class="canvas-container" id="canvasWrapper">
-    <div class="placeholder-text" id="placeholder">1. 點擊拍照<br>2. 框選目標樣本<br>3. 點擊 AI 分析</div>
+    <div class="placeholder-text" id="placeholder">1. 點擊選擇照片<br>2. 框選目標樣本<br>3. 點擊 AI 分析</div>
     <canvas id="mainCanvas" style="display:none;"></canvas>
   </div>
   <div class="result-panel">
@@ -126,39 +126,47 @@
     imageInput.addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
-      statusMsg.textContent = '⏳ 正在讀取與處理照片...';
+      statusMsg.textContent = '⏳ 正在安全載入照片...';
+      
       const reader = new FileReader();
       reader.onload = (event) => {
         const img = new Image();
         img.onload = () => {
-          const MAX_DIM = 1024;
-          let width = img.width;
-          let height = img.height;
-          if (width > MAX_DIM || height > MAX_DIM) {
-            if (width > height) {
-              height = Math.round((height * MAX_DIM) / width);
-              width = MAX_DIM;
-            } else {
-              width = Math.round((width * MAX_DIM) / height);
-              height = MAX_DIM;
+          try {
+            const MAX_DIM = 900;
+            let width = img.width;
+            let height = img.height;
+            if (width > MAX_DIM || height > MAX_DIM) {
+              if (width > height) {
+                height = Math.round((height * MAX_DIM) / width);
+                width = MAX_DIM;
+              } else {
+                width = Math.round((width * MAX_DIM) / height);
+                height = MAX_DIM;
+              }
             }
+            const tempCanvas = document.createElement('canvas');
+            tempCanvas.width = width;
+            tempCanvas.height = height;
+            const tCtx = tempCanvas.getContext('2d');
+            tCtx.drawImage(img, 0, 0, width, height);
+            
+            baseImage = new Image();
+            baseImage.onload = () => {
+              canvas.width = width;
+              canvas.height = height;
+              placeholder.style.display = 'none';
+              canvas.style.display = 'block';
+              resetAll();
+              statusMsg.textContent = '照片載入成功！請框選目標樣本';
+            };
+            baseImage.src = tempCanvas.toDataURL('image/jpeg', 0.8);
+          } catch (err) {
+            statusMsg.textContent = '❌ 載入圖片失敗：' + err.message;
           }
-          const tempCanvas = document.createElement('canvas');
-          tempCanvas.width = width;
-          tempCanvas.height = height;
-          const tCtx = tempCanvas.getContext('2d');
-          tCtx.drawImage(img, 0, 0, width, height);
-          
-          baseImage = new Image();
-          baseImage.onload = () => {
-            canvas.width = width;
-            canvas.height = height;
-            placeholder.style.display = 'none';
-            canvas.style.display = 'block';
-            resetAll();
-            statusMsg.textContent = '照片載入成功！請框選目標樣本';
-          };
-          baseImage.src = tempCanvas.toDataURL('image/jpeg', 0.85);
+        };
+        img.onerror = () => {
+          statusMsg.textContent = '❌ 圖片格式無法解析，請換一張照片';
         };
         img.src = event.target.result;
       };
