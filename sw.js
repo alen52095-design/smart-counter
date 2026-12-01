@@ -1,4 +1,4 @@
-const CACHE='smart-counter-pro-v21-20261201';
+const CACHE='smart-counter-pro-v22-20261201';
 const ROOT=new URL('./',self.location.href);
 const INDEX=new URL('index.html',ROOT).href;
 const CORE=['index.html','manifest.json','icon.png'];
