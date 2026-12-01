@@ -25,8 +25,8 @@
     .btn-mode { background: #475569; color: #fff; font-size: 0.8rem; padding: 6px 10px; }
     .btn-mode.active { background: #0284c7; }
     .canvas-container { position: relative; width: 100%; flex: 1; background: #1a1a1a; border-radius: 12px; border: 2px dashed #333; display: flex; align-items: center; justify-content: center; overflow: hidden; min-height: 320px; touch-action: none; }
-    canvas { transform-origin: 0 0; cursor: crosshair; }
-    .placeholder-text { color: #888; font-size: 0.9rem; text-align: center; padding: 15px; pointer-events: none; position: absolute; }
+    canvas { transform-origin: 0 0; cursor: crosshair; position: absolute; }
+    .placeholder-text { color: #888; font-size: 0.9rem; text-align: center; padding: 15px; pointer-events: none; position: absolute; z-index: 2; }
     .result-panel { background: #1e1e1e; padding: 10px; border-radius: 12px; margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .sample-box { display: flex; flex-direction: column; align-items: center; gap: 2px; }
     .sample-box img { width: 56px; height: 56px; object-fit: contain; background: #000; border: 2px solid #ef4444; border-radius: 6px; }
@@ -104,8 +104,8 @@
     let selectionBox = null;
     let detectedBoxes = [];
     let displayStyle = 'box';
-    let appMode = 'select'; // select, adjust
-    let interactionMode = 'draw'; // draw, pan (可切換是要畫框還是要平移縮放圖片)
+    let appMode = 'select';
+    let interactionMode = 'draw';
 
     zoomModeBtn.addEventListener('click', () => {
       if (!baseImage.src) return;
@@ -113,7 +113,7 @@
         interactionMode = 'pan';
         zoomModeBtn.textContent = '操作: 放大/平移';
         zoomModeBtn.style.background = '#059669';
-        statusMsg.textContent = '【平移模式】您可以單指拖曳移動圖片、雙指縮放';
+        statusMsg.textContent = '【平移模式】可單指拖曳圖片、雙指縮放';
       } else {
         interactionMode = 'draw';
         zoomModeBtn.textContent = '操作: 畫框/點擊';
@@ -160,15 +160,14 @@
           canvas.width = width;
           canvas.height = height;
           
-          // 自動計算初始縮放讓圖片適應容器
           const container = document.getElementById('canvasWrapper');
-          scale = Math.min(container.clientWidth / width, container.clientHeight / height) * 0.9;
+          scale = Math.min(container.clientWidth / width, container.clientHeight / height) * 0.95;
           panX = (container.clientWidth - width * scale) / 2;
           panY = (container.clientHeight - height * scale) / 2;
 
           placeholder.style.display = 'none';
           resetAll();
-          statusMsg.textContent = '請用手指框選樣本，或切換「操作: 放大/平移」來放大細節';
+          statusMsg.textContent = '照片已載入！請框選樣本或切換放大模式';
         };
         baseImage.src = event.target.result;
       };
@@ -197,13 +196,11 @@
       };
     }
 
-    // 觸控與滑鼠事件處理
     let lastTouchDist = 0;
 
     canvas.addEventListener('touchstart', (e) => {
       if (!baseImage.src) return;
       if (e.touches.length === 2) {
-        // 雙指縮放準備
         lastTouchDist = Math.hypot(
           e.touches[0].clientX - e.touches[1].clientX,
           e.touches[0].clientY - e.touches[1].clientY
@@ -292,6 +289,68 @@
       lastTouchDist = 0;
     });
 
+    // 滑鼠事件支援
+    canvas.addEventListener('mousedown', (e) => {
+      if (!baseImage.src) return;
+      const pos = getCanvasPos(e.clientX, e.clientY);
+      if (interactionMode === 'pan') {
+        isDragging = true;
+        startPanX = e.clientX - panX;
+        startPanY = e.clientY - panY;
+      } else {
+        if (appMode === 'select') {
+          isDrawing = true;
+          detectedBoxes = [];
+          saveImgBtn.disabled = true;
+          startX = pos.x;
+          startY = pos.y;
+          selectionBox = { x: startX, y: startY, w: 0, h: 0 };
+        } else if (appMode === 'adjust') {
+          let clickedIndex = -1;
+          detectedBoxes.forEach((b, idx) => {
+            if (pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h) {
+              clickedIndex = idx;
+            }
+          });
+          if (clickedIndex !== -1) {
+            detectedBoxes.splice(clickedIndex, 1);
+          } else {
+            const size = 40;
+            detectedBoxes.push({ x: pos.x - size/2, y: pos.y - size/2, w: size, h: size });
+          }
+          updateCountAndRedraw();
+        }
+      }
+    });
+
+    canvas.addEventListener('mousemove', (e) => {
+      if (!baseImage.src) return;
+      if (isDragging && interactionMode === 'pan') {
+        panX = e.clientX - startPanX;
+        panY = e.clientY - startPanY;
+        updateTransform();
+      } else if (isDrawing && interactionMode === 'draw' && appMode === 'select') {
+        const pos = getCanvasPos(e.clientX, e.clientY);
+        selectionBox.w = pos.x - startX;
+        selectionBox.h = pos.y - startY;
+        redrawCanvas();
+      }
+    });
+
+    canvas.addEventListener('mouseup', () => {
+      if (isDrawing && appMode === 'select') {
+        isDrawing = false;
+        if (selectionBox.w < 0) { selectionBox.x += selectionBox.w; selectionBox.w = Math.abs(selectionBox.w); }
+        if (selectionBox.h < 0) { selectionBox.y += selectionBox.h; selectionBox.h = Math.abs(selectionBox.h); }
+        if (selectionBox.w >= 10 && selectionBox.h >= 10) {
+          cropSampleImage();
+          analyzeBtn.disabled = false;
+          statusMsg.textContent = '樣本已鎖定！請點擊「執行 AI 分類計數」';
+        }
+      }
+      isDragging = false;
+    });
+
     function updateTransform() {
       canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
     }
@@ -322,7 +381,7 @@
       }
       if (selectionBox) {
         ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 3 / scale; // 隨著縮放調整線條粗細
+        ctx.lineWidth = 3 / scale;
         ctx.strokeRect(selectionBox.x, selectionBox.y, selectionBox.w, selectionBox.h);
       }
       detectedBoxes.forEach((box, idx) => {
@@ -413,7 +472,7 @@
         });
 
         updateCountAndRedraw();
-        statusMsg.textContent = `✅ AI 辨識完成！可切換「操作: 放大/平移」檢視細節`;
+        statusMsg.textContent = `✅ AI 辨識完成！可切換放大模式檢視細節`;
         saveImgBtn.disabled = false;
       } catch (err) {
         console.error(err);
