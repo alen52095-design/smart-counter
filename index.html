@@ -2,7 +2,7 @@
 <html lang="zh-TW">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes">
   <link rel="manifest" href="manifest.json">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -24,9 +24,9 @@
     .btn-clear { background: #dc2626; color: #fff; }
     .btn-mode { background: #475569; color: #fff; font-size: 0.8rem; padding: 6px 10px; }
     .btn-mode.active { background: #0284c7; }
-    .canvas-container { position: relative; width: 100%; flex: 1; background: #1a1a1a; border-radius: 12px; border: 2px dashed #333; display: flex; align-items: center; justify-content: center; overflow: hidden; min-height: 280px; }
-    canvas { max-width: 100%; max-height: 55vh; touch-action: none; }
-    .placeholder-text { color: #888; font-size: 0.9rem; text-align: center; padding: 15px; pointer-events: none; }
+    .canvas-container { position: relative; width: 100%; flex: 1; background: #1a1a1a; border-radius: 12px; border: 2px dashed #333; display: flex; align-items: center; justify-content: center; overflow: hidden; min-height: 320px; touch-action: none; }
+    canvas { transform-origin: 0 0; cursor: crosshair; }
+    .placeholder-text { color: #888; font-size: 0.9rem; text-align: center; padding: 15px; pointer-events: none; position: absolute; }
     .result-panel { background: #1e1e1e; padding: 10px; border-radius: 12px; margin-top: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
     .sample-box { display: flex; flex-direction: column; align-items: center; gap: 2px; }
     .sample-box img { width: 56px; height: 56px; object-fit: contain; background: #000; border: 2px solid #ef4444; border-radius: 6px; }
@@ -51,6 +51,7 @@
       </label>
       <button class="btn-clear" id="clearBtn">重框</button>
       <button class="btn-mode active" id="modeBtn">模式: 框選/微調</button>
+      <button class="btn-mode" id="zoomModeBtn" style="background:#334155;">操作: 畫框/點擊</button>
     </div>
     <div class="row">
       <button class="btn-analyze" id="analyzeBtn" disabled>🔍 執行 AI 分類計數</button>
@@ -58,7 +59,7 @@
   </div>
   <div class="canvas-container" id="canvasWrapper">
     <div class="placeholder-text" id="placeholder">1. 點擊拍照<br>2. 框選目標樣本<br>3. 點擊 AI 分析</div>
-    <canvas id="mainCanvas" style="display:none;"></canvas>
+    <canvas id="mainCanvas"></canvas>
   </div>
   <div class="result-panel">
     <div class="sample-box">
@@ -84,6 +85,7 @@
     const analyzeBtn = document.getElementById('analyzeBtn');
     const clearBtn = document.getElementById('clearBtn');
     const modeBtn = document.getElementById('modeBtn');
+    const zoomModeBtn = document.getElementById('zoomModeBtn');
     const displayStyleBtn = document.getElementById('displayStyleBtn');
     const saveImgBtn = document.getElementById('saveImgBtn');
     const totalCountEl = document.getElementById('totalCount');
@@ -95,12 +97,30 @@
     });
 
     let baseImage = new Image();
+    let scale = 1, panX = 0, panY = 0;
+    let isDragging = false, startPanX = 0, startPanY = 0;
     let isDrawing = false;
     let startX = 0, startY = 0;
     let selectionBox = null;
     let detectedBoxes = [];
     let displayStyle = 'box';
-    let appMode = 'select';
+    let appMode = 'select'; // select, adjust
+    let interactionMode = 'draw'; // draw, pan (可切換是要畫框還是要平移縮放圖片)
+
+    zoomModeBtn.addEventListener('click', () => {
+      if (!baseImage.src) return;
+      if (interactionMode === 'draw') {
+        interactionMode = 'pan';
+        zoomModeBtn.textContent = '操作: 放大/平移';
+        zoomModeBtn.style.background = '#059669';
+        statusMsg.textContent = '【平移模式】您可以單指拖曳移動圖片、雙指縮放';
+      } else {
+        interactionMode = 'draw';
+        zoomModeBtn.textContent = '操作: 畫框/點擊';
+        zoomModeBtn.style.background = '#334155';
+        statusMsg.textContent = appMode === 'select' ? '【框選模式】請在圖上拖曳框選樣本' : '【微調模式】點擊物件中心增減記號';
+      }
+    });
 
     modeBtn.addEventListener('click', () => {
       if (!baseImage.src) return;
@@ -130,7 +150,7 @@
       reader.onload = (event) => {
         baseImage = new Image();
         baseImage.onload = () => {
-          const MAX_WIDTH = 1024;
+          const MAX_WIDTH = 1200;
           let width = baseImage.width;
           let height = baseImage.height;
           if (width > MAX_WIDTH) {
@@ -139,10 +159,16 @@
           }
           canvas.width = width;
           canvas.height = height;
+          
+          // 自動計算初始縮放讓圖片適應容器
+          const container = document.getElementById('canvasWrapper');
+          scale = Math.min(container.clientWidth / width, container.clientHeight / height) * 0.9;
+          panX = (container.clientWidth - width * scale) / 2;
+          panY = (container.clientHeight - height * scale) / 2;
+
           placeholder.style.display = 'none';
-          canvas.style.display = 'block';
           resetAll();
-          statusMsg.textContent = '請用手指在圖上框選一個目標樣本';
+          statusMsg.textContent = '請用手指框選樣本，或切換「操作: 放大/平移」來放大細節';
         };
         baseImage.src = event.target.result;
       };
@@ -163,72 +189,112 @@
     }
     clearBtn.addEventListener('click', resetAll);
 
-    function getPointerPos(e) {
+    function getCanvasPos(clientX, clientY) {
       const rect = canvas.getBoundingClientRect();
-      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
-      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
-      const scaleX = canvas.width / rect.width;
-      const scaleY = canvas.height / rect.height;
-      return { x: (clientX - rect.left) * scaleX, y: (clientY - rect.top) * scaleY };
+      return {
+        x: (clientX - rect.left) / scale,
+        y: (clientY - rect.top) / scale
+      };
     }
 
-    function startAction(e) {
+    // 觸控與滑鼠事件處理
+    let lastTouchDist = 0;
+
+    canvas.addEventListener('touchstart', (e) => {
       if (!baseImage.src) return;
-      e.preventDefault();
-      const pos = getPointerPos(e);
-      if (appMode === 'select') {
-        isDrawing = true;
-        detectedBoxes = [];
-        saveImgBtn.disabled = true;
-        startX = pos.x;
-        startY = pos.y;
-        selectionBox = { x: startX, y: startY, w: 0, h: 0 };
-      } else if (appMode === 'adjust') {
-        let clickedIndex = -1;
-        detectedBoxes.forEach((b, idx) => {
-          if (pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h) {
-            clickedIndex = idx;
-          }
-        });
-        if (clickedIndex !== -1) {
-          detectedBoxes.splice(clickedIndex, 1);
-        } else {
-          const size = 40;
-          detectedBoxes.push({ x: pos.x - size/2, y: pos.y - size/2, w: size, h: size });
-        }
-        updateCountAndRedraw();
-      }
-    }
-
-    function moveAction(e) {
-      if (!isDrawing || appMode !== 'select') return;
-      e.preventDefault();
-      const pos = getPointerPos(e);
-      selectionBox.w = pos.x - startX;
-      selectionBox.h = pos.y - startY;
-      redrawCanvas();
-    }
-
-    function endAction(e) {
-      if (!isDrawing || appMode !== 'select') return;
-      isDrawing = false;
-      if (selectionBox.w < 0) { selectionBox.x += selectionBox.w; selectionBox.w = Math.abs(selectionBox.w); }
-      if (selectionBox.h < 0) { selectionBox.y += selectionBox.h; selectionBox.h = Math.abs(selectionBox.h); }
-      if (selectionBox.w < 10 || selectionBox.h < 10) {
-        statusMsg.textContent = '框選範圍太小，請重新圈選';
+      if (e.touches.length === 2) {
+        // 雙指縮放準備
+        lastTouchDist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        isDrawing = false;
+        isDragging = false;
         return;
       }
-      cropSampleImage();
-      analyzeBtn.disabled = false;
-      statusMsg.textContent = '樣本已鎖定！請點擊「執行 AI 分類計數」';
-    }
 
-    canvas.addEventListener('touchstart', startAction, { passive: false });
-    canvas.addEventListener('touchmove', moveAction, { passive: false });
-    canvas.addEventListener('touchend', endAction);
-    canvas.addEventListener('mousedown', startAction);
-    canvas.addEventListener('mousemove', moveAction);
-    canvas.addEventListener('mouseup', endAction);
+      const pos = getCanvasPos(e.touches[0].clientX, e.touches[0].clientY);
+
+      if (interactionMode === 'pan') {
+        isDragging = true;
+        startPanX = e.touches[0].clientX - panX;
+        startPanY = e.touches[0].clientY - panY;
+      } else {
+        if (appMode === 'select') {
+          isDrawing = true;
+          detectedBoxes = [];
+          saveImgBtn.disabled = true;
+          startX = pos.x;
+          startY = pos.y;
+          selectionBox = { x: startX, y: startY, w: 0, h: 0 };
+        } else if (appMode === 'adjust') {
+          let clickedIndex = -1;
+          detectedBoxes.forEach((b, idx) => {
+            if (pos.x >= b.x && pos.x <= b.x + b.w && pos.y >= b.y && pos.y <= b.y + b.h) {
+              clickedIndex = idx;
+            }
+          });
+          if (clickedIndex !== -1) {
+            detectedBoxes.splice(clickedIndex, 1);
+          } else {
+            const size = 40;
+            detectedBoxes.push({ x: pos.x - size/2, y: pos.y - size/2, w: size, h: size });
+          }
+          updateCountAndRedraw();
+        }
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('touchmove', (e) => {
+      if (!baseImage.src) return;
+      e.preventDefault();
+
+      if (e.touches.length === 2) {
+        const dist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        if (lastTouchDist > 0) {
+          const factor = dist / lastTouchDist;
+          scale = Math.max(0.2, Math.min(5, scale * factor));
+          updateTransform();
+        }
+        lastTouchDist = dist;
+        return;
+      }
+
+      if (isDragging && interactionMode === 'pan') {
+        panX = e.touches[0].clientX - startPanX;
+        panY = e.touches[0].clientY - startPanY;
+        updateTransform();
+      } else if (isDrawing && interactionMode === 'draw' && appMode === 'select') {
+        const pos = getCanvasPos(e.touches[0].clientX, e.touches[0].clientY);
+        selectionBox.w = pos.x - startX;
+        selectionBox.h = pos.y - startY;
+        redrawCanvas();
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('touchend', (e) => {
+      if (isDrawing && appMode === 'select') {
+        isDrawing = false;
+        if (selectionBox.w < 0) { selectionBox.x += selectionBox.w; selectionBox.w = Math.abs(selectionBox.w); }
+        if (selectionBox.h < 0) { selectionBox.y += selectionBox.h; selectionBox.h = Math.abs(selectionBox.h); }
+        if (selectionBox.w < 10 || selectionBox.h < 10) {
+          statusMsg.textContent = '框選範圍太小，請重新圈選';
+          return;
+        }
+        cropSampleImage();
+        analyzeBtn.disabled = false;
+        statusMsg.textContent = '樣本已鎖定！請點擊「執行 AI 分類計數」';
+      }
+      isDragging = false;
+      lastTouchDist = 0;
+    });
+
+    function updateTransform() {
+      canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
+    }
 
     function cropSampleImage() {
       const offCanvas = document.createElement('canvas');
@@ -256,31 +322,31 @@
       }
       if (selectionBox) {
         ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 3 / scale; // 隨著縮放調整線條粗細
         ctx.strokeRect(selectionBox.x, selectionBox.y, selectionBox.w, selectionBox.h);
       }
       detectedBoxes.forEach((box, idx) => {
         ctx.strokeStyle = '#22c55e';
-        ctx.lineWidth = 3;
+        ctx.lineWidth = 3 / scale;
         if (displayStyle === 'box') {
           ctx.strokeRect(box.x, box.y, box.w, box.h);
           ctx.fillStyle = '#22c55e';
-          ctx.fillRect(box.x, box.y - 20, 26, 20);
+          ctx.fillRect(box.x, box.y - (20/scale), 26/scale, 20/scale);
           ctx.fillStyle = '#000';
-          ctx.font = 'bold 12px sans-serif';
-          ctx.fillText(idx + 1, box.x + 4, box.y - 5);
+          ctx.font = `bold ${12/scale}px sans-serif`;
+          ctx.fillText(idx + 1, box.x + (4/scale), box.y - (5/scale));
         } else {
           const centerX = box.x + box.w / 2;
           const centerY = box.y + box.h / 2;
           ctx.fillStyle = '#22c55e';
           ctx.beginPath();
-          ctx.arc(centerX, centerY, 12, 0, Math.PI * 2);
+          ctx.arc(centerX, centerY, 12/scale, 0, Math.PI * 2);
           ctx.fill();
           ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 2;
+          ctx.lineWidth = 2/scale;
           ctx.stroke();
           ctx.fillStyle = '#000';
-          ctx.font = 'bold 11px sans-serif';
+          ctx.font = `bold ${11/scale}px sans-serif`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(idx + 1, centerX, centerY);
@@ -288,6 +354,7 @@
           ctx.textBaseline = 'alphabetic';
         }
       });
+      updateTransform();
     }
 
     analyzeBtn.addEventListener('click', async () => {
@@ -305,7 +372,8 @@
 
       const prompt = `
         你是一個精準的物件計數與分類專家。
-        請比對第二張圖的「目標樣本」，在第一張主圖中找出所有同種類的物件，過濾其他雜物。
+        請嚴格分析第二張圖的「目標樣本」，忽略背景的格子線條、陰影或桌面雜物。
+        請在第一張主圖中找出所有與該樣本「形狀與種類相同」的物件座標，並過濾掉背景雜物。
         請回傳純 JSON 格式，不要有任何 Markdown 標記，格式如下：
         {
           "boxes": [ [ymin, xmin, ymax, xmax] ]
@@ -314,7 +382,7 @@
       `;
 
       try {
-        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`, {
+        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -345,7 +413,7 @@
         });
 
         updateCountAndRedraw();
-        statusMsg.textContent = `✅ AI 辨識完成！若有誤差可切換「微調模式」點擊增減`;
+        statusMsg.textContent = `✅ AI 辨識完成！可切換「操作: 放大/平移」檢視細節`;
         saveImgBtn.disabled = false;
       } catch (err) {
         console.error(err);
@@ -356,19 +424,11 @@
     });
 
     saveImgBtn.addEventListener('click', () => {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
-      ctx.fillRect(canvas.width - 150, 10, 140, 40);
-      ctx.fillStyle = '#4ade80';
-      ctx.font = 'bold 18px sans-serif';
-      ctx.fillText(`總數: ${detectedBoxes.length} 個`, canvas.width - 138, 35);
-
       const link = document.createElement('a');
       link.download = `count_result_${Date.now()}.jpg`;
       link.href = canvas.toDataURL('image/jpeg', 0.9);
       link.click();
-      
-      statusMsg.textContent = '📥 結算圖檔已下載至您的裝置！';
-      redrawCanvas();
+      statusMsg.textContent = '📥 結算圖檔已下載！';
     });
   </script>
 </body>
