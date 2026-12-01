@@ -16,9 +16,8 @@
     .control-panel { background: #1e1e1e; padding: 10px; border-radius: 12px; margin-bottom: 8px; display: flex; flex-direction: column; gap: 8px; }
     .row { display: flex; gap: 6px; align-items: center; }
     input[type="password"] { flex: 1; padding: 8px; border-radius: 6px; border: 1px solid #333; background: #2a2a2a; color: #fff; font-size: 0.85rem; }
-    button, .file-btn { padding: 9px 12px; border-radius: 6px; border: none; font-weight: bold; font-size: 0.9rem; cursor: pointer; text-align: center; transition: 0.2s; }
-    .file-btn { background: #2563eb; color: #fff; flex: 1; display: inline-block; }
-    .file-btn input { display: none; }
+    input[type="file"] { flex: 1; background: #2563eb; color: #fff; padding: 8px; border-radius: 6px; border: none; font-size: 0.9rem; cursor: pointer; }
+    button { padding: 9px 12px; border-radius: 6px; border: none; font-weight: bold; font-size: 0.9rem; cursor: pointer; text-align: center; transition: 0.2s; }
     .btn-analyze { background: #16a34a; color: #fff; flex: 1; }
     .btn-analyze:disabled { background: #374151; color: #9ca3af; cursor: not-allowed; }
     .btn-clear { background: #dc2626; color: #fff; }
@@ -45,10 +44,7 @@
       <input type="password" id="apiKey" placeholder="請輸入 Gemini API Key (自動記憶)">
     </div>
     <div class="row">
-      <label class="file-btn">
-        📁 選擇照片 / 拍照
-        <input type="file" id="imageInput" accept="image/*">
-      </label>
+      <input type="file" id="imageInput" accept="image/*">
       <button class="btn-clear" id="clearBtn">重框</button>
       <button class="btn-mode active" id="modeBtn">模式: 框選/微調</button>
     </div>
@@ -57,7 +53,7 @@
     </div>
   </div>
   <div class="canvas-container" id="canvasWrapper">
-    <div class="placeholder-text" id="placeholder">1. 點擊選擇照片<br>2. 框選目標樣本<br>3. 點擊 AI 分析</div>
+    <div class="placeholder-text" id="placeholder">1. 點擊上方的「選擇檔案」<br>2. 選擇或拍攝照片<br>3. 框選目標樣本進行分析</div>
     <canvas id="mainCanvas" style="display:none;"></canvas>
   </div>
   <div class="result-panel">
@@ -126,7 +122,7 @@
     imageInput.addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
-      statusMsg.textContent = '⏳ 正在安全載入照片...';
+      statusMsg.textContent = '⏳ 正在載入照片...';
       
       const reader = new FileReader();
       reader.onload = (event) => {
@@ -160,13 +156,13 @@
               resetAll();
               statusMsg.textContent = '照片載入成功！請框選目標樣本';
             };
-            baseImage.src = tempCanvas.toDataURL('image/jpeg', 0.8);
+            baseImage.src = tempCanvas.toDataURL('image/jpeg', 0.85);
           } catch (err) {
-            statusMsg.textContent = '❌ 載入圖片失敗：' + err.message;
+            statusMsg.textContent = '❌ 處理圖片失敗：' + err.message;
           }
         };
         img.onerror = () => {
-          statusMsg.textContent = '❌ 圖片格式無法解析，請換一張照片';
+          statusMsg.textContent = '❌ 無法解析圖片檔案';
         };
         img.src = event.target.result;
       };
