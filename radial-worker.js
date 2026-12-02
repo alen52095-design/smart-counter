@@ -1,0 +1,1 @@
+'use strict';importScripts('./radial.js');self.onmessage=e=>{try{let {p,sensitivity,extra}=e.data;self.postMessage({result:RadialCounter.detect(p,sensitivity,extra)})}catch(err){self.postMessage({error:err.message})}};
